@@ -1,0 +1,22 @@
+[
+  {
+    "group": "z11_add",
+    "n_qubits": 1,
+    "params": 34,
+    "train_acc": 100.0,
+    "test_acc": 100.0,
+    "init_grad_norm": 0.1614782828925922,
+    "final_grad_norm": 0.0001688262763779726,
+    "time_s": 14.608906269073486
+  },
+  {
+    "group": "d6_comp",
+    "n_qubits": 2,
+    "params": 97,
+    "train_acc": 100.0,
+    "test_acc": 22.22222238779068,
+    "init_grad_norm": 0.6241321660094521,
+    "final_grad_norm": 0.0009138972685055145,
+    "time_s": 45.24887228012085
+  }
+]

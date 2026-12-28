@@ -1,0 +1,90 @@
+# QuantumHomoNet
+
+**Zero-Leakage Discovery of Finite Group Laws via Norm-Preserving Unitary Composition and Born-Rule Overlap**
+
+Code, raw experimental logs, figures, lab notes, and the LaTeX manuscript for the paper by **Laerti Shabani** (December 2026).
+
+---
+
+## Key Findings
+
+All token representations start from **random initializations** with zero hard-coded `SWAP` gates, group generators, or Fourier frequencies.
+
+| Group (Order, Chance) | Best Norm-Preserving Model | Params | Held-out $L=2$ % (Exact) | $L=5$ OOD % | Grokking Transformer (10k ep) |
+| :--- | :--- | :---: | :---: | :---: | :---: |
+| $\mathbb{Z}_{11}$ (11, 9.1%) | `U+born` ($d=2$) | **93** | **100.0 ± 0.0** (**20/20**) | **99.1** | 51.9 ± 21.3 (51,648 params, 0/3 @ 95%) |
+| $D_6$ (12, 8.3%) | `SO+linear` ($d=3$) | **112** | **53.4 ± 33.7** (**5/20**) | **48.1** | 14.4 ± 3.3 (51,776 params, 0/3 @ 95%) |
+| $S_4$ (24, 4.2%) | `U+born` ($d=3$) | **439** | **74.2 ± 34.2** (**12/20**) | **67.3** | 4.2 ± 1.7 (53,312 params, 0/3 @ 95%) |
+| $A_5$ (60, 1.7%, 25% tr) | `U+born` ($d=3$) | **1,087** | **91.0 ± 17.1** (**4/5**) | **81.2** | — |
+| $A_5$ (60, 1.7%, 50% tr) | `SO+linear` ($d=8$) | **3,849** | **100.0 ± 0.0** (**5/5**) | **96.1** | — |
+
+- **Over-Parameterization Robustness Law ($d=8 \gg d_{\min}$):** Unconstrained `GL(d)` collapses to memorization while `U(d)` / `SO(d)` remain **1.9×–13.4×** more accurate across $\mathbb{Z}_{11}$, $D_6$, $S_4$, and $A_5$.
+- **PennyLane `lightning.gpu` parity:** Learned PyTorch unitaries match `qml.QubitUnitary` Born-rule probabilities to **`8.33e-17`**.
+- **Homomorphism & orbit-equivariance recovery:** `SO(d)` / `U(d)` cut true Frobenius homomorphism error by **8.9×–23×** on $\mathbb{Z}_{11}$ and tighten conjugacy-class character invariance on $S_4$ — while at $d=8 \gg d_{\min}$ on $A_5$ models reach 100% test accuracy via *orbit-equivariant* representations ($M_a M_b v_0 = M_{ab} v_0$).
+- **Barren-plateau scaling (1 → 8 qubits):** At 8 qubits, the shallow `QuantumHomoNet` ansatz retains **`1,440×` larger** initial gradient variance than a deep hardware-efficient ansatz (`5.01e-3` vs `3.48e-6`).
+- **Label-noise robustness:** Norm-preserving models outperform `GL(d)` at every noise rate (5%–30%); e.g., **99.0% vs 54.8%** on $\mathbb{Z}_{11}$ (`d=2`, 5% noise) and **62.7% vs 19.9%** on $S_4$ (`d=8`, 5% noise).
+- **Native PQC (5 seeds each, no `matrix_exp`):** 1-qubit $\mathbb{Z}_{11}$ (**34 params**): **`100.0% ± 0.0%` (`5/5` exact)**; 2-qubit $S_4$ (**433 params**): **`56.7% ± 33.1%` (`1/5` exact)**; 2-qubit $D_6$ (**145 params**): `26.9% ± 8.5%` — all with healthy initial gradient norms (`0.587–0.956`).
+- **Direct orbit-equivariance proof ($A_5$, $d=8$, 100% test acc):** `SO(8)` achieves orbit error **`0.233`** (`4.0×` lower than full operator error `0.938`), while `GL(8)` inflates orbit error to **`1.321`** (`5.7×` worse than `SO`).
+
+---
+
+## Repository Structure
+
+```text
+QNN/
+├── src/
+│   ├── __init__.py
+│   └── quantum_homonet.py        # Core models & finite-group datasets
+├── scripts/
+│   ├── run_ablation.py           # GL/SO/U x linear/born x d={2,3,4,8} ablation
+│   ├── run_length_gen.py         # Zero-shot OOD length generalization (L=2 -> 3,4,5)
+│   ├── run_validation.py         # 20-seed study, A_5, and 10k-ep Grokking Transformer
+│   ├── run_mechanics.py          # Homomorphism error, barren plateau, sample/noise tests
+│   ├── run_orbit_and_pqc.py      # Orbit-equivariance proof & multi-seed native PQC
+│   ├── run_pennylane_pqc.py      # PennyLane default.qubit gate-ansatz verification
+│   ├── verify_pennylane.py       # Exact lightning.gpu parity check (8.33e-17)
+│   ├── plot_paper.py             # Generates fig1–fig5 (PNG + PDF)
+│   ├── plot_mechanics.py         # Generates fig6–fig8 (PNG + PDF)
+│   ├── plot_orbit.py             # Generates fig9 (PNG + PDF)
+│   ├── run_prototype.py          # Initial zero-leakage prototype benchmark
+│   ├── diag_reservoir_mcm.py     # Diagnostic: random scrambled reservoir (negative)
+│   ├── diag_covphase_mcm.py      # Diagnostic: CovPhase vs scrambled vs MCM
+│   └── diag_swap_control.py      # Diagnostic: circular SWAP control & MCM break
+├── results/                      # Raw JSON logs for all reported runs
+├── paper/
+│   ├── main.tex                  # Complete LaTeX manuscript (inline refs + full Appendix)
+│   ├── main.pdf                  # Compiled PDF
+│   └── figures/                  # fig1–fig9 in PNG (300 dpi) and vector PDF
+├── requirements.txt
+└── .gitignore
+```
+
+---
+
+## Quickstart
+
+```bash
+python3 -m venv qml_env
+source qml_env/bin/activate
+pip install -r requirements.txt
+
+# Verify exact PennyLane lightning.gpu parity
+python scripts/verify_pennylane.py
+
+# Regenerate all paper figures from saved JSON logs
+python scripts/plot_paper.py
+python scripts/plot_mechanics.py
+python scripts/plot_orbit.py
+
+# Re-run core experiments
+python scripts/run_ablation.py --groups z11_add d6_comp s4_comp --dims 2 3 4 8 --seeds 5 --epochs 1200
+python scripts/run_length_gen.py
+python scripts/run_validation.py
+python scripts/run_mechanics.py
+python scripts/run_orbit_and_pqc.py
+python scripts/run_pennylane_pqc.py
+```
+
+## License
+
+MIT License (add a `LICENSE` file before publishing if desired).

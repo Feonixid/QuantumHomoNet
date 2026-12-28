@@ -1,0 +1,6 @@
+torch>=2.5
+pennylane>=0.40
+pennylane-lightning-gpu>=0.40
+custatevec-cu12
+numpy>=1.26
+matplotlib>=3.8

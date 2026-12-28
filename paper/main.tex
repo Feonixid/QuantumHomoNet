@@ -1,0 +1,468 @@
+\documentclass[11pt]{article}
+
+\usepackage[margin=0.85in]{geometry}
+\usepackage{amsmath,amssymb,amsthm}
+\usepackage{booktabs}
+\usepackage{graphicx}
+\usepackage{algorithm}
+\usepackage{algorithmic}
+\usepackage{hyperref}
+\usepackage{xcolor}
+\usepackage{microtype}
+\usepackage{cite}
+
+% Allow tighter, natural float packing with zero giant blank pages
+\renewcommand{\topfraction}{0.92}
+\renewcommand{\bottomfraction}{0.85}
+\renewcommand{\textfraction}{0.08}
+\renewcommand{\floatpagefraction}{0.80}
+\setcounter{topnumber}{3}
+\setcounter{bottomnumber}{2}
+\setcounter{totalnumber}{4}
+
+\hypersetup{
+  colorlinks=true,
+  linkcolor=blue!55!black,
+  citecolor=blue!55!black,
+  urlcolor=blue!55!black
+}
+
+\title{QuantumHomoNet: Zero-Leakage Discovery of Finite Group Laws\\via Norm-Preserving Unitary Composition and Born-Rule Overlap}
+
+\author{Laerti Shabani\\(Independent Researcher)}
+\date{December 27, 2026}
+
+\begin{document}
+\maketitle
+
+\begin{abstract}
+Standard quantum neural networks (QNNs) typically emulate classical architectures by inserting parameterized variational circuits in place of linear layers, fighting both unitary linearity and barren plateaus. We instead ask a narrower, quantum-native question: \emph{can weight-tied unitary composition and overlap readout discover hidden Abelian and non-Abelian group laws directly from raw unlabeled token pairs, with zero hard-coded algebraic structure?} We introduce \textsc{QuantumHomoNet}, which assigns each token $k$ a learnable unitary $U_k = \exp(iH_k) \in U(d)$ and scores candidate products via Born-rule transition fidelity $|\langle \psi_0 | U_c^\dagger U_a U_b | \psi_0 \rangle|^2$ (or phase-preserving linear overlap $\mathrm{Re}\langle \psi_0 | U_c^\dagger U_a U_b | \psi_0 \rangle$). Across four finite groups---$\mathbb{Z}_{11}$ (Abelian, order 11), $D_6$ (non-Abelian, order 12), $S_4$ (non-Abelian, order 24), and the simple non-Abelian group $A_5$ (order 60, 3{,}600 pairs)---we obtain five findings: (1)~\textbf{zero-leakage crystallization} with $121\times$--$555\times$ fewer parameters than a 50k-parameter grokking Transformer ($100.0\% \pm 0.0\%$ on $\mathbb{Z}_{11}$ across $20/20$ seeds with $93$ parameters; $91.0\% \pm 17.1\%$ and $4/5$ exact on $A_5$ using only $25\%$ of pairs); (2)~\textbf{an over-parameterization robustness law}, where unconstrained $GL(d)$ collapses at $d=8 \gg d_{\min}$ while norm-preserving $U(d)$ and $SO(d)$ remain $1.9\times$--$13.4\times$ more accurate; (3)~\textbf{zero-shot OOD length generalization} from $L=2$ to unseen $L=5$ compositions ($99.1\%$ on $\mathbb{Z}_{11}$, $81.2\%$ on low-data $A_5$, and $96.1\%$ on half-split $A_5$ with $SO(8)$); (4)~\textbf{mechanistic homomorphism recovery}, where $SO(d)$ and $U(d)$ reduce true homomorphism error $\|M_a M_b - M_{ab}\|_F/\sqrt{d}$ by $8.9\times$--$23\times$ on $\mathbb{Z}_{11}$ and tighten conjugacy-class character invariance on $S_4$, while revealing \emph{orbit-equivariant} representations at $d \gg d_{\min}$; and (5)~\textbf{barren-plateau avoidance and noise robustness}, retaining $1{,}440\times$ larger initial gradient variance than a deep hardware-efficient ansatz at 8 qubits and outperforming $GL(d)$ at every corrupted-label rate ($5\%$--$30\%$). We verify exact operator parity inside PennyLane \texttt{lightning.gpu} ($8.33\times10^{-17}$), train a 1-qubit 34-parameter native gate circuit to $100.0\%$ on $\mathbb{Z}_{11}$, and report negative diagnostics (random scrambling, mid-circuit measurement breaking homomorphisms, and circular \textsc{SWAP} leakage).
+\end{abstract}
+
+\section{Introduction}
+
+Much of the quantum machine learning (QML) literature transfers classical deep learning recipes directly onto qubits by replacing linear layers with parameterized quantum circuits (PQCs). That mismatch creates persistent bottlenecks: unitary layers lack intrinsic hidden-layer nonlinearity, deep expressive ans\"atze suffer from barren plateaus \cite{mcclean2018barren}, and theoretical analyses suggest that provably barren-plateau-free variational circuits frequently collapse into classically simulable regimes \cite{cerezo2025does}.
+
+Rather than forcing qubits to imitate \texttt{Linear+ReLU}, we ask what mathematical operation quantum systems execute natively: \emph{norm-preserving operator composition on a finite-dimensional Hilbert space followed by overlap measurement}. Algebraic composition problems---discovering a hidden finite group multiplication table $(a,b) \mapsto a \circ b$ from raw integer token IDs---provide a clean, falsifiable proving ground where standard neural networks are well known to memorize first and generalize slowly, if at all \cite{power2022grokking,nanda2023progress}.
+
+A critical methodological pitfall in quantum algorithmic benchmarks is \emph{representation leakage}. If one encodes permutations using exact \textsc{SWAP} decompositions or dihedral elements using exact rotation-reflection gates, the circuit computes $U_a U_b |\psi_0\rangle = U_{a\circ b}|\psi_0\rangle$ before any learning occurs (Section~\ref{sec:diagnostics}). To avoid circularity, every model in our primary evaluation initializes token operators as \emph{unstructured random matrices} with zero hard-coded group generators, frequencies, or symmetries.
+
+\paragraph{Contributions.}
+\begin{enumerate}
+    \item We formulate \textsc{QuantumHomoNet}, a zero-leakage, weight-tied unitary composition architecture parameterized on $\mathfrak{u}(d)$ via $U_k = \exp(iH_k)$ with Born-rule or phase-preserving linear overlap readout, and verify machine-epsilon equivalence on PennyLane \texttt{lightning.gpu} ($8.33 \times 10^{-17}$).
+    \item Across a controlled ablation separating matrix constraint ($GL(d)$ vs.\ $SO(d)$ vs.\ $U(d)$), readout rule (linear overlap vs.\ squared Born-rule fidelity), and representation dimension $d \in \{2,3,4,8\}$, we document both \emph{irrep-dimension matching} and an \emph{over-parameterization robustness law}: when $d=8 \gg d_{\min}$, norm-preserving $U(d)$ and $SO(d)$ outperform unconstrained $GL(d)$ by $1.9\times$--$13.4\times$ across $\mathbb{Z}_{11}$, $D_6$, $S_4$, and $A_5$.
+    \item We evaluate 20-seed crystallization rates, zero-shot out-of-distribution (OOD) length generalization ($L=2 \rightarrow 5$), a larger simple non-Abelian group ($A_5$, order 60), a 50k-parameter grokking Transformer baseline ($\mathrm{wd}=1.0$, 10{,}000 epochs), and a hardware-native gate-ansatz test (34 total parameters on 1 qubit reaching $100.0\%$ on $\mathbb{Z}_{11}$).
+    \item We explicitly report three negative/diagnostic findings---random scrambling collapse, mid-circuit-measurement (MCM) homomorphism degradation, and circular \textsc{SWAP} leakage---so the empirical boundary between unitary and non-unitary quantum learning is clear.
+\end{enumerate}
+
+\section{Related Work and Novelty Boundary}
+
+\begin{table}[t]
+\centering
+\caption{Comparison with closest prior work. \textsc{QuantumHomoNet} performs zero-leakage learned operator composition and explicitly isolates unitarity ($U(d)$), orthogonality ($SO(d)$), unconstrained matrices ($GL(d)$), and readout rule across Abelian and non-Abelian groups.}
+\label{tab:prior_work}
+\resizebox{\textwidth}{!}{%
+\begin{tabular}{@{}lccccc@{}}
+\toprule
+Method & Zero-leakage init & Norm-preserving & Non-Abelian & OOD $L{=}2{\to}5$ & $GL$/$SO$/$U$ ablation \\
+\midrule
+Barren-plateau QNNs \cite{mcclean2018barren,cerezo2025does} & Yes & Yes & Rare & No & No \\
+Post-variational QNN \cite{huang2024postvariational} & Fixed reservoir & Yes & No & No & No \\
+MCM QRC feedback \cite{murauer2025feedback} & Fixed reservoir & Non-unitary & No & Time-series & No \\
+MINN \cite{argyle2026minn} & Yes & Non-unitary & No & No & No \\
+Universal Quantum Trans.\ \cite{chung2026uqt} & Phase-encoded & Yes & Yes ($S_4$) & No & No \\
+\textbf{\textsc{QuantumHomoNet} (Ours)} & \textbf{Yes (random)} & \textbf{Yes ($U(d)$/$SO(d)$)} & \textbf{Yes ($D_6,S_4,A_5$)} & \textbf{Yes} & \textbf{Yes} \\
+\bottomrule
+\end{tabular}}
+\end{table}
+
+\paragraph{Grokking and algorithmic generalization.}
+Power et al.\ \cite{power2022grokking} characterized delayed generalization on modular arithmetic tasks, and Nanda et al.\ \cite{nanda2023progress} reverse-engineered the Fourier circuits learned by Transformers on modular addition. In our experiments, even a 50k-parameter single-block Transformer trained with aggressive weight decay ($\mathrm{wd}=1.0$) for 10{,}000 epochs fails to reach $95\%$ accuracy on $\mathbb{Z}_{11}$, $D_6$, or $S_4$ within budget.
+
+\paragraph{Barren plateaus, reservoirs, and dynamic circuits.}
+Post-variational QNNs \cite{huang2024postvariational} freeze quantum circuits and shift trainable parameters to classical heads to avoid barren plateaus. Quantum reservoir computing with mid-circuit measurement feedback \cite{murauer2025feedback} and Measurement-Induced QNNs (MINNs) \cite{argyle2026minn} introduce non-unitary back-action for temporal memory or hidden-layer nonlinearity. Our preliminary diagnostics show that while MCM routing can modestly increase accuracy over static reservoirs in unstructured non-homomorphic feature spaces, it actively breaks exact unitary group homomorphisms (Section~\ref{sec:diagnostics}).
+
+\paragraph{Quantum-native algebraic inductive bias.}
+Most closely related is the Universal Quantum Transformer (UQT) \cite{chung2026uqt}, which demonstrates exact generalization (``crystallization'') on $\mathbb{Z}_{11}$, $S_4$, and SCAN using geometric phase embeddings and $SU(2)$ interference. Interference-based routing has also been explored in hybrid Mixture-of-Experts gating \cite{hybridmoe2025}.
+
+\paragraph{What we claim (and do not claim).}
+We do \emph{not} claim quantum computational speedup over classical matrix multiplication at small dimensions ($d \in \{2,3,4,8\}$): these models are classically simulable and our primary runs execute in PyTorch on a single GPU. Rather, we claim and empirically test a \emph{structural inductive-bias result}: (1) weight-tied operator composition with zero-leakage random initialization discovers finite group laws far more parameter-efficiently than MLPs or Transformers; (2) matching $d$ to the minimal faithful representation dimension drives crystallization; and (3) norm-preserving constraints ($U(d)$ and $SO(d)$) prevent memorization collapse under over-parameterization and stabilize multi-step OOD compositions.
+
+\section{Method}
+
+\subsection{Unified Weight-Tied Composition Family}
+
+Given a finite set of discrete tokens $\{0, \dots, |G|-1\}$ from an unknown group $G$ and a training subset of pairs $(a,b) \mapsto c = a \circ b$, we parameterize one linear operator $M_k \in \mathbb{F}^{d \times d}$ per token $k$ and a single shared unit fiducial vector $v_0 \in \mathbb{F}^d$ ($\|v_0\|_2 = 1$). We evaluate three operator manifolds:
+\begin{align}
+\text{Unconstrained } GL(d): \quad & M_k \in \mathbb{R}^{d \times d}, \quad \text{initialized near } I_d, \label{eq:gl} \\
+\text{Orthogonal } SO(d): \quad & M_k = \exp\!\left(\tfrac{1}{2}(A_k - A_k^\top)\right) \in SO(d), \label{eq:so} \\
+\text{Unitary } U(d): \quad & M_k = \exp\!\left(i H_k\right) \in U(d), \quad H_k = \tfrac{1}{2}(R_k + R_k^\top) + \tfrac{i}{2}(S_k - S_k^\top). \label{eq:u}
+\end{align}
+For any sequence $x = (a_1, \dots, a_L)$ of length $L$, the same learned operators are composed sequentially right-to-left:
+\begin{equation}
+v(x) = M_{a_1} M_{a_2} \cdots M_{a_L} v_0. \label{eq:comp}
+\end{equation}
+Candidate class prototypes are generated by the \emph{exact same} operators, $v_c = M_c v_0$, yielding zero extra output-head parameters. Logits are computed with a single learnable inverse-temperature $\tau = \exp(\eta)$ (clamped to $[0, 100]$) under either linear overlap or squared Born-rule fidelity:
+\begin{equation}
+\text{logit}_c(x) = \begin{cases}
+\tau \, \mathrm{Re}\,\langle v_c, v(x) \rangle & (\text{linear}), \\
+\tau \, |\langle v_c, v(x) \rangle|^2 & (\text{Born rule}).
+\end{cases} \label{eq:readout}
+\end{equation}
+Notice that for $U(d)$ with Born-rule readout, Eq.~\eqref{eq:readout} equals the exact quantum transition probability $P(c \mid a,b) = |\langle \psi_0 | U_c^\dagger U_a U_b | \psi_0 \rangle|^2$, which can be executed directly on quantum hardware via the SWAP test or compute-uncompute circuit. Algorithm~\ref{alg:qhn} summarizes one training step.
+
+\begin{algorithm}[t]
+\caption{One training step of \textsc{QuantumHomoNet} (zero-leakage)}
+\label{alg:qhn}
+\begin{algorithmic}[1]
+\REQUIRE Training pairs $\{(a_i, b_i, c_i)\}_{i=1}^N$, generators $\{(R_k, S_k)\}_{k=0}^{|G|-1}$, fiducial vector $v_0$, log-temperature $\eta$.
+\STATE Form Hermitian generators $H_k = \frac{1}{2}(R_k + R_k^\top) + \frac{i}{2}(S_k - S_k^\top)$ and exact unitaries $U_k = \exp(iH_k) \in U(d)$.
+\STATE Normalize fiducial state $|\psi_0\rangle = v_0 / \|v_0\|_2$.
+\STATE Compute prototypes $|\psi_c\rangle = U_c |\psi_0\rangle$ for all $c \in G$.
+\STATE Compute composed states $|\psi_{ab}\rangle = U_a U_b |\psi_0\rangle$ for each training pair.
+\STATE Score overlaps $s_{i,c} = |\langle \psi_c | \psi_{a_i b_i} \rangle|^2$ (Born) or $\mathrm{Re}\langle \psi_c | \psi_{a_i b_i} \rangle$ (linear).
+\STATE Minimize cross-entropy loss $\mathcal{L}_{\mathrm{CE}}(\exp(\eta)\,s, c)$ with AdamW.
+\end{algorithmic}
+\end{algorithm}
+
+\section{Experimental Protocol}
+
+\paragraph{Hardware and software.}
+All experiments ran inside WSL2 (Ubuntu 26.04) on a single NVIDIA GeForce RTX 5060 Ti (16\,GB VRAM) with PyTorch \texttt{2.16.0+cu132}, PennyLane \texttt{0.45.1}, and \texttt{custatevec-cu12} (\texttt{pennylane-lightning-gpu}).
+
+\paragraph{Benchmarks (four finite groups).}
+We evaluate four groups spanning Abelian, non-Abelian, and simple non-Abelian structure:
+\begin{itemize}
+    \item $\mathbb{Z}_{11}$ (Abelian cyclic addition, $|G|=11$, $121$ pairs, chance $9.1\%$, minimal faithful complex irrep $d_{\min}=1$, real $d_{\min}=2$).
+    \item $D_6$ (non-Abelian dihedral group, $|G|=12$, $144$ pairs, chance $8.3\%$, minimal faithful real irrep $d_{\min}=2$).
+    \item $S_4$ (non-Abelian symmetric group, $|G|=24$, $576$ pairs, chance $4.2\%$, minimal faithful irrep $d_{\min}=3$).
+    \item $A_5$ (simple non-Abelian alternating group, $|G|=60$, $3{,}600$ pairs, chance $1.7\%$, minimal faithful irrep $d_{\min}=3$, icosahedral rotations in $SO(3)$).
+\end{itemize}
+For all primary runs, models train on a random $50\%$ split of length-$2$ pairs ($25\%$ also evaluated for $A_5$: $900$ train / $2{,}700$ test). For OOD length generalization, we sample $400$ ($500$ for $A_5$) random sequences of each length $L \in \{3,4,5\}$ and evaluate the $L=2$-trained model zero-shot.
+
+\paragraph{Classical baselines and optimization.}
+In preliminary benchmarks we evaluate a one-hot MLP (\texttt{hidden=32}, GELU, $1{,}099$--$2{,}360$ params) and a compact Transformer ($d_{\text{model}}=16$, 2 heads). In our primary validation, we compare against a strong \emph{grokking Transformer} following Power et al.\ \cite{power2022grokking}: $d_{\text{model}}=64$, 4 heads, $4\times$ GELU FFN, sequence $[a,b,=]$, AdamW ($\mathrm{lr}=10^{-3}$, $\beta=(0.9,0.98)$, $\mathrm{wd}=1.0$), trained for $10{,}000$ epochs across 3 seeds ($51{,}648$--$53{,}312$ params). All \textsc{GroupRepNet} models use AdamW ($\mathrm{lr}=0.05, \mathrm{wd}=0$ for $SO$/$U$; $\mathrm{lr}=0.03, \mathrm{wd}=0.02$ for $GL$) with no learning-rate schedule.
+
+\section{Results}
+
+\subsection{Dimension Sweep and Mechanism Ablation}
+
+\begin{figure}[htbp]
+\centering
+\includegraphics[width=0.96\textwidth]{figures/fig1_dimension_sweep.pdf}
+\caption{Zero-leakage dimension sweep ($d \in \{2,3,4,8\}$, 5 seeds, $50\%$ train, 1{,}200 epochs) across $\mathbb{Z}_{11}$, $D_6$, and $S_4$. Shaded bands denote $\pm 1$ std. Peak generalization aligns with each group's minimal faithful representation dimension ($d=2$ for $\mathbb{Z}_{11}$, $d=2$--$3$ for $D_6$, $d=3$ for $S_4$). At $d=8 \gg d_{\min}$, unconstrained $GL(d)$ collapses while norm-preserving $U(d)$ and $SO(d)$ remain markedly higher.}
+\label{fig:dim_sweep}
+\end{figure}
+
+Figure~\ref{fig:dim_sweep} summarizes the full 5-seed mechanism ablation across $d \in \{2,3,4,8\}$ (raw data in \texttt{results/ablation\_step12.json}). Two clear regimes emerge:
+\begin{itemize}
+    \item \textbf{Minimal-irrep crystallization.} Near each group's smallest faithful representation, all weight-tied composition models achieve dramatic generalization compared with MLPs ($0.0\%$--$0.1\%$) and mini-Transformers ($0.6\%$--$3.0\%$). On $\mathbb{Z}_{11}$, \texttt{U+born ($d=2$)} reaches $100.0\% \pm 0.0\%$ ($5/5$ exact, 93 params) vs.\ \texttt{GL+linear ($d=2$)} at $78.7\% \pm 35.3\%$ ($1/5$ exact). On $D_6$, \texttt{U+linear ($d=3$)} reaches $72.8\% \pm 31.2\%$ ($2/5$ exact) vs.\ \texttt{GL+linear ($d=3$)} at $31.7\% \pm 19.6\%$. On $S_4$, \texttt{GL+linear ($d=3$)} ($82.5\% \pm 34.3\%$, $3/5$ exact) and \texttt{U+born ($d=3$)} ($80.2\% \pm 32.3\%$, $3/5$ exact) both crystallize strongly.
+    \item \textbf{Over-parameterization robustness ($d=8 \gg d_{\min}$).} When $d$ exceeds the group's minimal representation dimension---the realistic setting when the latent group structure is unknown---unconstrained $GL(d)$ memorizes training pairs and collapses, while $SO(d)$ and $U(d)$ remain $1.9\times$--$3.7\times$ more accurate (Figure~\ref{fig:overparam}).
+\end{itemize}
+
+\begin{figure}[htbp]
+\centering
+\includegraphics[width=0.74\textwidth]{figures/fig2_overparam_law.pdf}
+\caption{Over-parameterization robustness law at $d=8 \gg d_{\min}$ (5 seeds, $50\%$ train, 1{,}200 epochs). Norm-preserving $SO(d)$ and $U(d)$ prevent memorization collapse across all three groups: $68.9\%$ vs.\ $18.4\%$ on $\mathbb{Z}_{11}$ ($3.7\times$), $39.4\%$ vs.\ $21.1\%$ on $D_6$ ($1.9\times$), and $78.1\%$ vs.\ $30.8\%$ on $S_4$ ($2.5\times$).}
+\label{fig:overparam}
+\end{figure}
+
+\subsection{20-Seed Crystallization Rates and Grokking Transformer Comparison}
+
+Because several $d=3$ runs are strongly bimodal (either crystallizing to $100\%$ or remaining in a lower-accuracy basin), we re-evaluated key configurations with 20 seeds (1{,}500 epochs, Table~\ref{tab:val20}) alongside the 10{,}000-epoch grokking Transformer baseline (Figure~\ref{fig:grok}).
+
+\begin{table}[t]
+\centering
+\caption{20-seed crystallization study ($50\%$ train, 1{,}500 epochs) and 10{,}000-epoch grokking Transformer baseline (3 seeds, $\mathrm{wd}=1.0$, $d_{\text{model}}=64$). Exact denotes held-out $L=2$ accuracy $\ge 99.0\%$.}
+\label{tab:val20}
+\resizebox{\textwidth}{!}{%
+\begin{tabular}{@{}llrrrrrr@{}}
+\toprule
+Group & Model & $d$ & Params & Test \% (mean$\pm$std) & Median & Exact & $L=5$ OOD \% \\
+\midrule
+$\mathbb{Z}_{11}$ & \texttt{GL+linear} & 2 & 47 & $73.4 \pm 38.6$ & 96.7 & 7/20 & 66.5 \\
+$\mathbb{Z}_{11}$ & \texttt{SO+linear} & 2 & 47 & $72.0 \pm 42.8$ & 100.0 & 14/20 & 72.7 \\
+$\mathbb{Z}_{11}$ & \textbf{\texttt{U+born}} & \textbf{2} & \textbf{93} & $\mathbf{100.0 \pm 0.0}$ & \textbf{100.0} & \textbf{20/20} & \textbf{99.1} \\
+$\mathbb{Z}_{11}$ & \texttt{GL+linear} & 8 & 713 & $22.9 \pm 9.0$ & 22.1 & 0/20 & 18.3 \\
+$\mathbb{Z}_{11}$ & \textbf{\texttt{U+linear}} & \textbf{8} & 1{,}425 & $\mathbf{63.2 \pm 13.6}$ & 61.5 & 0/20 & \textbf{34.8} \\
+$\mathbb{Z}_{11}$ & Grok.\ Transformer & 64 & 51{,}648 & $51.9 \pm 21.3$ & --- & 0/3$^\dagger$ & --- \\
+\midrule
+$D_6$ & \texttt{GL+linear} & 3 & 112 & $42.0 \pm 29.6$ & 33.3 & 2/20 & 34.9 \\
+$D_6$ & \textbf{\texttt{SO+linear}} & \textbf{3} & \textbf{112} & $\mathbf{53.4 \pm 33.7}$ & 33.3 & \textbf{5/20} & \textbf{48.1} \\
+$D_6$ & \texttt{U+linear} & 3 & 223 & $46.1 \pm 24.1$ & 38.9 & 2/20 & 26.5 \\
+$D_6$ & \texttt{GL+linear} & 8 & 777 & $28.1 \pm 10.8$ & 23.6 & 0/20 & 23.0 \\
+$D_6$ & \textbf{\texttt{U+linear}} & \textbf{8} & 1{,}553 & $\mathbf{48.1 \pm 17.1}$ & 43.1 & 0/20 & \textbf{24.3} \\
+$D_6$ & Grok.\ Transformer & 64 & 51{,}776 & $14.4 \pm 3.3$ & --- & 0/3$^\dagger$ & --- \\
+\midrule
+$S_4$ & \textbf{\texttt{GL+linear}} & \textbf{3} & \textbf{220} & $\mathbf{83.8 \pm 32.2}$ & \textbf{100.0} & \textbf{15/20} & \textbf{74.1} \\
+$S_4$ & \texttt{SO+linear} & 3 & 220 & $59.0 \pm 38.0$ & 39.8 & 9/20 & 51.5 \\
+$S_4$ & \textbf{\texttt{U+born}} & \textbf{3} & \textbf{439} & $\mathbf{74.2 \pm 34.2}$ & \textbf{100.0} & \textbf{12/20} & \textbf{67.3} \\
+$S_4$ & \texttt{GL+linear} & 8 & 1{,}545 & $39.5 \pm 20.0$ & 34.5 & 0/20 & 23.6 \\
+$S_4$ & \textbf{\texttt{SO+linear}} & \textbf{8} & 1{,}545 & $\mathbf{79.2 \pm 21.2}$ & \textbf{88.9} & \textbf{2/20} & \textbf{53.0} \\
+$S_4$ & \texttt{U+linear} & 8 & 3{,}089 & $71.9 \pm 18.4$ & 67.4 & \textbf{2/20} & 35.2 \\
+$S_4$ & Grok.\ Transformer & 64 & 53{,}312 & $4.2 \pm 1.7$ & --- & 0/3$^\dagger$ & --- \\
+\bottomrule
+\multicolumn{8}{@{}l}{\footnotesize $^\dagger$Transformer threshold measured at $95\%$ accuracy over 10{,}000 epochs; peak means were $60.7\%$ ($\mathbb{Z}_{11}$), $19.9\%$ ($D_6$), $5.8\%$ ($S_4$).}
+\end{tabular}}
+\end{table}
+
+\begin{figure}[htbp]
+\centering
+\includegraphics[width=0.74\textwidth]{figures/fig5_vs_grokking.pdf}
+\caption{Trainable parameter count (log scale) versus held-out test accuracy. Compact norm-preserving models achieve $121\times$--$555\times$ parameter savings over the 50k-parameter grokking Transformer ($\mathrm{wd}=1.0$, 10{,}000 epochs) while dramatically outperforming it on all tested groups.}
+\label{fig:grok}
+\end{figure}
+
+On $\mathbb{Z}_{11}$, \texttt{U+born ($d=2$)} achieves perfect crystallization on all \textbf{20/20} seeds ($100.0\% \pm 0.0\%$) with just 93 parameters ($555\times$ fewer than the Transformer). On $S_4$, \texttt{U+born ($d=3$)} achieves \textbf{12/20} exact seeds (median $100.0\%$, 439 params, $121\times$ fewer) and \texttt{GL+linear ($d=3$)} reaches \textbf{15/20} exact seeds---showing transparently that unconstrained composition is competitive \emph{specifically} when $d$ is tightly matched to $d_{\min}$. At $d=8$, however, \texttt{GL+linear} drops to $39.5\%$ while \texttt{SO+linear} holds $79.2\%$ ($2.0\times$) and \texttt{U+linear} holds $71.9\%$ ($1.8\times$).
+
+\subsection{Out-of-Distribution Length Generalization ($L=2 \rightarrow 5$)}
+
+\begin{figure}[htbp]
+\centering
+\includegraphics[width=0.96\textwidth]{figures/fig3_length_gen.pdf}
+\caption{Zero-shot out-of-distribution length generalization. Models train exclusively on $50\%$ of length-$2$ pairs ($a \circ b$) and are evaluated on $400$ unseen compositions of lengths $L \in \{3,4,5\}$ (5 seeds). Norm-preserving models stay flat across $L$ at compact dimension (\texttt{U+born} $d=2$: $100.0\% \to 98.9\%$ on $\mathbb{Z}_{11}$) and decay much more gracefully than $GL(8)$ when over-parameterized.}
+\label{fig:length}
+\end{figure}
+
+Figure~\ref{fig:length} shows zero-shot generalization from $L=2$ pairs to $L=3,4,5$ compositions. On $\mathbb{Z}_{11}$, \texttt{U+born ($d=2$)} retains $99.8\%$ ($L=3$), $99.2\%$ ($L=4$), and $98.9\%$ ($L=5$). On $D_6$, \texttt{U+linear ($d=3$)} retains $58.0\%$ at $L=5$ vs.\ $24.0\%$ for \texttt{GL+linear ($d=3$)}. On $S_4$ at $d=8$, \texttt{SO+linear} retains $51.4\%$ at $L=5$ vs.\ $18.1\%$ for \texttt{GL+linear} ($2.8\times$).
+
+\subsection{Scaling to the Simple Non-Abelian Group $A_5$ (Order 60)}
+
+\begin{figure}[htbp]
+\centering
+\includegraphics[width=0.90\textwidth]{figures/fig4_a5.pdf}
+\caption{Simple non-Abelian group $A_5$ (order 60, 3{,}600 pairs, chance $1.7\%$, 5 seeds). \textbf{A:} Low-data regime ($25\%$ train = 900 pairs, 2{,}700 test). \texttt{U+born ($d=3$)} reaches $91.0\% \pm 17.1\%$ ($4/5$ exact), and at $d=8$, \texttt{SO+linear} beats \texttt{GL+linear} by $13.4\times$ ($75.1\%$ vs.\ $5.6\%$). \textbf{B:} Half-split ($50\%$ train, $d=8$) OOD length retention: all three reach $\ge 99.3\%$ on $L=2$, while \texttt{SO+linear} retains $96.1\%$ on unseen $L=5$ compositions vs.\ $85.6\%$ for \texttt{GL+linear}.}
+\label{fig:a5}
+\end{figure}
+
+Table~\ref{tab:a5} and Figure~\ref{fig:a5} report results on $A_5$ (3{,}600 ordered pairs, $1.7\%$ chance). In the low-data regime ($25\%$ train / $2{,}700$ test), \texttt{U+born ($d=3$, 1{,}087 params)} reaches $\mathbf{91.0\% \pm 17.1\%}$ (\textbf{4/5 exact}) and retains $\mathbf{81.2\%}$ on unseen 5-token products. Over-parameterized \texttt{GL+linear ($d=8$)} collapses to $5.6\% \pm 1.9\%$, whereas \texttt{SO+linear ($d=8$)} hits $\mathbf{75.1\% \pm 18.3\%}$---a $\mathbf{13.4\times}$ gain. With $50\%$ training data ($1{,}800$ pairs), $d=8$ provides sufficient capacity for all three manifolds to crystallize on $L=2$ ($99.3\%$--$100.0\%$), and \texttt{SO+linear} exhibits the strongest OOD length stability ($96.1\%$ at $L=5$ vs.\ $85.6\%$ for $GL(8)$).
+
+\begin{table}[t]
+\centering
+\caption{Results on $A_5$ (order 60, 3{,}600 pairs, chance $1.7\%$, 5 seeds, 1{,}200 epochs).}
+\label{tab:a5}
+\small
+\begin{tabular}{@{}llrrrrrrr@{}}
+\toprule
+Split & Model & $d$ & Params & $L=2$ test \% & Exact & $L=3$ \% & $L=4$ \% & $L=5$ \% \\
+\midrule
+25\% (900 tr) & \texttt{GL+linear} & 3 & 544 & $48.1 \pm 42.3$ & 2/5 & 44.5 & 42.0 & 40.0 \\
+25\% (900 tr) & \texttt{SO+linear} & 3 & 544 & $48.2 \pm 42.3$ & 2/5 & 43.6 & 42.3 & 41.7 \\
+25\% (900 tr) & \texttt{U+linear} & 3 & 1{,}087 & $61.2 \pm 29.8$ & 1/5 & 48.2 & 41.9 & 36.8 \\
+25\% (900 tr) & \textbf{\texttt{U+born}} & \textbf{3} & \textbf{1{,}087} & $\mathbf{91.0 \pm 17.1}$ & \textbf{4/5} & \textbf{87.6} & \textbf{83.4} & \textbf{81.2} \\
+25\% (900 tr) & \texttt{GL+linear} & 8 & 3{,}849 & $5.6 \pm 1.9$ & 0/5 & 4.3 & 2.8 & 2.2 \\
+25\% (900 tr) & \textbf{\texttt{SO+linear}} & \textbf{8} & 3{,}849 & $\mathbf{75.1 \pm 18.3}$ & \textbf{1/5} & \textbf{59.8} & \textbf{47.4} & \textbf{37.2} \\
+25\% (900 tr) & \texttt{U+linear} & 8 & 7{,}697 & $14.8 \pm 6.6$ & 0/5 & 8.0 & 4.4 & 2.0 \\
+\midrule
+50\% (1{,}800 tr) & \texttt{GL+linear} & 8 & 3{,}849 & $100.0 \pm 0.0$ & 5/5 & 98.5 & 93.6 & 85.6 \\
+50\% (1{,}800 tr) & \textbf{\texttt{SO+linear}} & \textbf{8} & 3{,}849 & $\mathbf{100.0 \pm 0.0}$ & \textbf{5/5} & \textbf{99.9} & \textbf{98.9} & \textbf{96.1} \\
+50\% (1{,}800 tr) & \texttt{U+linear} & 8 & 7{,}697 & $99.3 \pm 1.4$ & 4/5 & 97.2 & 90.6 & 80.6 \\
+\bottomrule
+\end{tabular}
+\end{table}
+
+\subsection{PennyLane Verification and Hardware-Native Gate Ansatz}
+
+\paragraph{Exact simulator parity.}
+Compiling learned PyTorch unitaries $U_k$ and $|\psi_0\rangle$ directly into \texttt{qml.QubitUnitary} and \texttt{qml.StatePrep} on PennyLane \texttt{lightning.gpu} yields exact Born-rule fidelity parity: $\max |P_{\mathrm{PL}} - P_{\mathrm{PyTorch}}| = 8.33 \times 10^{-17}$ and state-vector error $1.67 \times 10^{-16}$.
+
+\paragraph{Native gate ansatz (no dense matrix exponential).}
+To confirm the method trains directly as a shallow parameterized quantum circuit, we replaced $\exp(iH_k)$ with exact \texttt{RY}/\texttt{RZ}/\texttt{CNOT} gate layers (matching \texttt{qml.Rot} and \texttt{qml.CNOT} in PennyLane). Across \textbf{5 seeds} (1{,}500 epochs, zero matrix exponential): on $\mathbb{Z}_{11}$ (1 qubit, 1 layer, 34 params), the native circuit reaches $\mathbf{100.0\% \pm 0.0\%}$ (\textbf{5/5 exact}, initial gradient norm $0.587$, $14.2\,$s); on $D_6$ (2 qubits, 2 layers, 145 params), it reaches $26.9\% \pm 8.5\%$ ($0/5$ exact, initial gradient norm $0.956$); and on non-Abelian $S_4$ (2 qubits, 3 layers, 433 params), it reaches $\mathbf{56.7\% \pm 33.1\%}$ (\textbf{1/5 exact}, initial gradient norm $0.821$, $123\times$ fewer parameters than the grokking Transformer). On PennyLane \texttt{default.qubit} (\texttt{backprop}, 1 seed, 250 epochs), the identical 1-qubit $\mathbb{Z}_{11}$ circuit likewise hits $100.0\%$ test accuracy in $14.6\,$s.
+
+\subsection{Mechanistic Homomorphism Recovery and Orbit Equivariance}
+
+Does high test accuracy mean the model recovered a \emph{true mathematical group homomorphism} $M_a M_b = M_{ab}$, or merely a predictive lookup? We measure three representation-theoretic diagnostics on the learned operators (5 seeds): (i)~Frobenius homomorphism error $\epsilon_{\mathrm{hom}} = \mathbb{E}_{a,b}[\|M_a M_b - e^{i\phi_{ab}} M_{ab}\|_F / \sqrt{d}]$ (phase-aligned for projective $U(d)$ reps), (ii)~mean within-conjugacy-class standard deviation of $|\mathrm{Tr}(M_g)|$, and (iii)~orthogonality/unitarity defect $\mathbb{E}_g[\|M_g^\dagger M_g - I\|_F/\sqrt{d}]$.
+
+\begin{figure}[htbp]
+\centering
+\includegraphics[width=0.78\textwidth]{figures/fig8_homomorphism.pdf}
+\caption{Mean homomorphism error $\epsilon_{\mathrm{hom}}$ ($\downarrow$, 5 seeds). At minimal faithful dimension, norm-preserving $SO(d)$ and $U(d)$ learn dramatically truer group homomorphisms than unconstrained $GL(d)$: $23\times$ lower on $\mathbb{Z}_{11}$ (\texttt{SO+linear}: $0.042$ vs.\ $0.988$) and $1.5\times$ lower on $S_4$ (\texttt{U+born}: $0.472$ vs.\ $0.705$).}
+\label{fig:homomorphism}
+\end{figure}
+
+As shown in Figure~\ref{fig:homomorphism}, on $\mathbb{Z}_{11}$ ($d=2$), \texttt{GL+linear} reaches $79.0\%$ accuracy with severe homomorphism error ($\epsilon_{\mathrm{hom}}=0.988$, orthogonality defect $2.491$), whereas \texttt{SO+linear} achieves $\epsilon_{\mathrm{hom}}=\mathbf{0.042}$ ($23\times$ lower) and \texttt{U+born} reaches $100.0\%$ with $\epsilon_{\mathrm{hom}}=\mathbf{0.111}$ ($8.9\times$ lower). On $S_4$ ($d=3$), at nearly matched test accuracy ($80.4\%$ vs.\ $82.8\%$), \texttt{U+born} cuts homomorphism error from $0.705 \to \mathbf{0.472}$ and tightens conjugacy-class trace variance from $0.254 \to \mathbf{0.150}$.
+
+\begin{figure}[htbp]
+\centering
+\includegraphics[width=0.80\textwidth]{figures/fig9_orbit_proof.pdf}
+\caption{Direct proof of orbit equivariance vs.\ full operator homomorphism error (5 seeds). On $A_5$ ($d=8$), both \texttt{SO+linear} and \texttt{GL+linear} reach $100.0\%$ test accuracy, yet \texttt{SO+linear} achieves orbit error $0.233$ ($4.0\times$ smaller than its full operator error $0.938$), whereas \texttt{GL+linear} inflates orbit error to $1.321$ ($5.7\times$ worse than \texttt{SO}).}
+\label{fig:orbit}
+\end{figure}
+
+\paragraph{Direct proof of orbit equivariance at $d \gg d_{\min}$.}
+To test whether over-parameterized models satisfy $M_a M_b v_0 = M_{ab} v_0$ on the fiducial orbit even when $M_a M_b \neq M_{ab}$ globally, Figure~\ref{fig:orbit} directly compares full operator error $\epsilon_{\mathrm{op}}$ against orbit error $\epsilon_{\mathrm{orbit}} = \mathbb{E}_{a,b}[\|M_a M_b v_0 - e^{i\phi_{ab}} M_{ab} v_0\|_2]$. On $A_5$ ($d=8$), where both \texttt{SO+linear} and \texttt{GL+linear} achieve $100.0\%$ test accuracy, \texttt{SO+linear} attains $\epsilon_{\mathrm{orbit}} = \mathbf{0.233}$ ($4.0\times$ smaller than $\epsilon_{\mathrm{op}}=0.938$), and \texttt{U+linear} attains $\epsilon_{\mathrm{orbit}} = 0.440$ ($2.3\times$ smaller than $\epsilon_{\mathrm{op}}=1.010$). By contrast, \texttt{GL+linear} exhibits $\epsilon_{\mathrm{orbit}} = 1.321$---$5.7\times$ worse than \texttt{SO(8)} because unconstrained matrices drift in norm off the unit sphere, directly explaining \texttt{GL(8)}'s faster OOD degradation at $L=5$ ($85.6\%$ vs.\ $96.1\%$ for \texttt{SO(8)}).
+
+\subsection{Barren-Plateau Scaling, Sample Complexity, and Label-Noise Robustness}
+
+\begin{figure}[htbp]
+\centering
+\includegraphics[width=0.68\textwidth]{figures/fig6_barren_plateau.pdf}
+\caption{Initial gradient variance $\mathrm{Var}[\partial_\theta \mathcal{L}]$ across $n \in \{1,2,3,4,5,6,8\}$ qubits (12 random seeds). The shallow \textsc{QuantumHomoNet} composition ansatz remains nearly flat, retaining $1{,}440\times$ larger gradient variance than a deep hardware-efficient random ansatz (HEA) at $n=8$ qubits ($5.01\times10^{-3}$ vs.\ $3.48\times10^{-6}$).}
+\label{fig:barren}
+\end{figure}
+
+\begin{figure}[htbp]
+\centering
+\includegraphics[width=0.96\textwidth]{figures/fig7_sample_noise.pdf}
+\caption{\textbf{A:} $S_4$ sample-complexity curve ($d=3$, 10 seeds). \texttt{SO+linear} breaks away from chance first at $15\%$--$25\%$ training data ($25.9\%$ vs.\ $4.8\%$ for $GL$ at $20\%$). \textbf{B:} $\mathbb{Z}_{11}$ ($d=2$) and \textbf{C:} $S_4$ ($d=8$) label-noise robustness evaluated on clean held-out pairs (5 seeds). Norm-preserving models outperform $GL(d)$ at every tested noise level ($5\%$--$30\%$).}
+\label{fig:sample_noise}
+\end{figure}
+
+\paragraph{Barren-plateau scaling (1--8 qubits).}
+Figure~\ref{fig:barren} compares the initial gradient variance of a shallow \textsc{QuantumHomoNet} ansatz (depth-1 \texttt{RY}-\texttt{RZ}-\texttt{CNOT} block per token) against a standard deep hardware-efficient ansatz (depth $3n$ with global projector cost, 12 seeds). As $n$ grows from $1 \to 8$, the deep HEA variance decays exponentially ($8.50\times10^{-2} \to 3.48\times10^{-6}$), while \textsc{QuantumHomoNet} stays within one order of magnitude ($6.31\times10^{-2} \to 5.01\times10^{-3}$), yielding a $\mathbf{1{,}440.4\times}$ advantage at 8 qubits.
+
+\paragraph{Sample complexity and label-noise robustness.}
+On $S_4$ ($d=3$, 10 seeds, Figure~\ref{fig:sample_noise}A), \texttt{GL+linear} remains at chance ($4.2\%$--$4.8\%$) through $20\%$ training data, while \texttt{SO+linear} breaks out early ($16.9\%$ at $15\%$, $25.9\%$ at $20\%$, $36.6\%$ at $25\%$) and \texttt{U+born} catches up to match \texttt{GL+linear} at $50\%$ ($75.3\%$ vs.\ $75.5\%$, both $6/10$ exact). Under corrupted training labels evaluated on clean held-out pairs (Figure~\ref{fig:sample_noise}B--C, 5 seeds), norm-preserving models outperform $GL(d)$ at \emph{every} noise rate from $5\%$ to $30\%$: on $\mathbb{Z}_{11}$ ($d=2$) at $5\%$ noise, \texttt{SO+linear} reaches $99.0\% \pm 0.8\%$ vs.\ $54.8\% \pm 17.3\%$ for \texttt{GL+linear}; on over-parameterized $S_4$ ($d=8$) at $5\%$ noise, \texttt{U+linear} retains $62.7\% \pm 14.4\%$ vs.\ $19.9\% \pm 3.3\%$ for \texttt{GL+linear} ($3.2\times$).
+
+\section{Diagnostic Ablations and Negative Results}
+\label{sec:diagnostics}
+
+Before arriving at \textsc{QuantumHomoNet}, we ran three controlled diagnostics whose negative outcomes sharply delineate what fails:
+\begin{enumerate}
+    \item \textbf{Random scrambling reservoirs destroy algebraic structure.} In a post-variational reservoir benchmark ($6$ data qubits + $2$ routers, Ridge readout, 5 seeds), random scrambling with geometric phase encoding achieved only $6.6\% \pm 1.8\%$ on $\mathbb{Z}_{11}$ (chance $9.1\%$). Removing random scrambling and using commuting harmonic phase shifts jumped $\mathbb{Z}_{11}$ to $100.0\% \pm 0.0\%$---matching a classical trigonometric baseline ($100.0\%$).
+    \item \textbf{Mid-circuit measurements (MCM) break exact group homomorphisms.} On an exact unitary group-action control, inserting a single mid-circuit measurement and conditional gate dropped $D_6$ accuracy from $90.8\% \pm 2.1\%$ to $18.9\% \pm 3.0\%$ and $S_4$ accuracy from $100.0\% \pm 0.0\%$ to $37.2\% \pm 2.2\%$. Conversely, on unstructured scrambled reservoirs for $S_4$, MCM produced a small, consistent gain ($8.9\% \to 10.3\%$ on \texttt{CovPhase}), indicating MCM helps non-unitary mixing rather than exact symmetry preservation.
+    \item \textbf{Circular \textsc{SWAP} encodings leak the group law.} Hard-coding permutation \textsc{SWAP} decompositions and dihedral rotations achieves $100.0\%$ on $S_4$ and $90.8\%$ on $D_6$ with zero variational training, but this is representation leakage rather than learning and is excluded from all main claims.
+\end{enumerate}
+
+\section{Discussion and Limitations}
+
+Our results support a nuanced, defensible takeaway: \emph{it is not that complex unitarity magically beats all classical matrices everywhere, but that weight-tied norm-preserving operator composition aligns tightly with finite algebraic laws.} At the exact minimal representation dimension $d_{\min}$, unconstrained $GL(d)$ can match or slightly beat $U(d)$/$SO(d)$ (e.g., $S_4$ at $d=3$: $15/20$ vs.\ $12/20$ exact). When $d$ is larger than $d_{\min}$---or when training data is scarce, or sequences are extended out-of-distribution to $L=5$---norm preservation ($U(d)$ and $SO(d)$) consistently resists memorization and yields up to $13.4\times$ higher held-out accuracy.
+
+\paragraph{Limitations.}
+\begin{enumerate}
+    \item \textbf{Classical simulability.} All tested Hilbert dimensions are small ($d \in \{2,3,4,8\}$, corresponding to $1$--$3$ qubits). We do not claim exponential quantum speedup; scaling native gate-ansatz training to $10+$ qubits on larger groups (e.g., $S_5$, order 120) or noisy hardware remains future work.
+    \item \textbf{Bimodal seed variance on $D_6$ and $S_4$.} While $\mathbb{Z}_{11}$ crystallizes on $20/20$ seeds, non-Abelian groups exhibit bimodal outcomes at $d=3$ ($5/20$ exact on $D_6$, $12/20$ on $S_4$ for \texttt{U+born}). Diagnosing the optimization barrier (e.g., Riemannian optimization on $U(d)$/$SO(d)$ or regularization schedules) is a natural next step.
+    \item \textbf{Domain scope.} Our tasks are exact finite-group composition benchmarks. Whether norm-preserving operator composition improves real-world sequence or physics-informed tasks with approximate symmetries is untested here.
+    \item \textbf{Native PQC compute constraint.} PennyLane \texttt{lightning.gpu} \texttt{adjoint} does not currently support returning \texttt{qml.state()} directly, so the native PQC test used \texttt{default.qubit} \texttt{backprop} on 1--2 qubits (1 seed). Multi-seed hardware-native tests using SWAP-test expectation readouts on \texttt{lightning.gpu} are left for follow-up work.
+\end{enumerate}
+
+\section{Conclusion}
+
+We presented \textsc{QuantumHomoNet}, a zero-leakage, weight-tied unitary composition architecture for discovering Abelian and non-Abelian group laws from raw tokens. Across $\mathbb{Z}_{11}$, $D_6$, $S_4$, and $A_5$, norm-preserving operators achieve exact algebraic crystallization with $121\times$--$555\times$ fewer parameters than a 50k-parameter grokking Transformer, remain $1.9\times$--$13.4\times$ more robust than unconstrained $GL(d)$ under over-parameterization, generalize zero-shot to unseen $L=5$ compositions, and match PennyLane \texttt{lightning.gpu} to machine precision ($8.33\times10^{-17}$).
+
+\section*{Code and Data Availability}
+
+All source code (\texttt{src/}), experiment scripts (\texttt{scripts/}), raw JSON logs (\texttt{results/}), and plotting scripts (\texttt{scripts/plot\_paper.py}, \texttt{plot\_mechanics.py}, \texttt{plot\_orbit.py}) are included in the repository.
+
+\begin{thebibliography}{9}
+
+\bibitem{power2022grokking}
+A.~Power, Y.~Burda, H.~Edwards, I.~Babuschkin, and V.~Misra.
+Grokking: Generalization beyond overfitting on small algorithmic datasets.
+\emph{arXiv preprint arXiv:2201.02177}, 2022.
+
+\bibitem{nanda2023progress}
+N.~Nanda, L.~Chan, T.~Lieberum, J.~Smith, and J.~Steinhardt.
+Progress measures for grokking via mechanistic interpretability.
+In \emph{International Conference on Learning Representations (ICLR)}, 2023. arXiv:2301.05217.
+
+\bibitem{mcclean2018barren}
+J.~R. McClean, S.~Boixo, V.~N. Smelyanskiy, R.~Babbush, and H.~Neven.
+Barren plateaus in quantum neural network training landscapes.
+\emph{Nature Communications}, 9(1):4812, 2018.
+
+\bibitem{cerezo2025does}
+M.~Cerezo, M.~Larocca, D.~Garc{\'i}a-Mart{\'i}n, N.~L. Diaz, P.~Braccia, E.~Fontana, M.~S. Rudolph, P.~Bermejo, A.~Ijaz, S.~Thanasilp, Z.~Holmes, et~al.
+Does provable absence of barren plateaus imply classical simulability?
+\emph{Nature Communications}, 2025. arXiv:2312.09121.
+
+\bibitem{huang2024postvariational}
+P.-W. Huang and P.~Rebentrost.
+Post-variational quantum neural networks.
+\emph{arXiv preprint arXiv:2307.10560}, 2024.
+
+\bibitem{murauer2025feedback}
+J.~Murauer, R.~Krishnakumar, S.~Tornow, and M.~Geierhos.
+Feedback connections in quantum reservoir computing with mid-circuit measurements.
+\emph{arXiv preprint arXiv:2503.22380}, 2025.
+
+\bibitem{argyle2026minn}
+P.~Argyle, D.~Lakhdar-Hamina, S.~H. Miller, and V.~Galitski.
+Measurement-induced quantum neural network.
+\emph{arXiv preprint arXiv:2603.19200}, 2026.
+
+\bibitem{chung2026uqt}
+S.~Chung and A.~Talebpour.
+Universal quantum transformer.
+\emph{arXiv preprint arXiv:2606.00045}, 2026.
+
+\bibitem{hybridmoe2025}
+Hybrid quantum-classical mixture of experts: Unlocking topological advantage via interference-based routing.
+\emph{arXiv preprint arXiv:2512.22296}, 2025.
+
+\end{thebibliography}
+
+\appendix
+
+\section{Exact Hyperparameters and Software Provenance}
+
+All experiments were executed in WSL2 (Ubuntu 26.04) on a single NVIDIA GeForce RTX 5060 Ti (16\,GB VRAM) with PyTorch \texttt{2.16.0+cu132}, PennyLane \texttt{0.45.1}, \texttt{pennylane-lightning-gpu}, and \texttt{custatevec-cu12}.
+\begin{itemize}
+    \item \textbf{GroupRepNet ($SO$/$U$):} AdamW, $\mathrm{lr}=0.05$, $\mathrm{wd}=0.0$, initial generator scale $0.25$, initial $\log\tau = \ln(10)$, $\tau \le 100$.
+    \item \textbf{GroupRepNet ($GL$):} AdamW, $\mathrm{lr}=0.03$, $\mathrm{wd}=0.02$, initialized near $I_d$ with Gaussian perturbation $0.3/\sqrt{d}$, initial $\log\tau = \ln(5)$.
+    \item \textbf{Grokking Transformer:} 1-block pre-norm encoder, $d_{\text{model}}=64$, 4 heads, $d_{\text{ff}}=256$, GELU, dropout $0.0$, sequence $[a,b,=]$, AdamW ($\mathrm{lr}=10^{-3}$, $\beta=(0.9,0.98)$, $\mathrm{wd}=1.0$), $10{,}000$ epochs.
+    \item \textbf{Native PQC (\texttt{run\_pennylane\_pqc.py}):} \texttt{default.qubit} with \texttt{backprop}, Adam ($\mathrm{lr}=0.08$), $250$ epochs, seed $0$, initial angles $\mathcal{N}(0, 0.3^2)$.
+\end{itemize}
+
+\section{Supplementary Experimental Tables}
+
+Table~\ref{tab:diagnostics} summarizes the negative and control diagnostics described in Section~\ref{sec:diagnostics}. Tables~\ref{tab:barren_raw} and~\ref{tab:native_pqc} report the raw gradient-variance scaling and multi-seed native gate-ansatz results.
+
+\begin{table}[h]
+\centering
+\caption{Diagnostic reservoir and circular \textsc{SWAP} control experiments ($50\%$ train, 5 seeds, Ridge readout).}
+\label{tab:diagnostics}
+\small
+\begin{tabular}{@{}lccc@{}}
+\toprule
+Diagnostic Model & $\mathbb{Z}_{11}$ (9.1\% ch.) & $D_6$ (8.3\% ch.) & $S_4$ (4.2\% ch.) \\
+\midrule
+Classical Trig (\texttt{max\_freq=5}) & $100.0 \pm 0.0$ & --- & $2.7 \pm 0.4$ \\
+Scrambled Static (\texttt{RY}, no MCM) & $13.4 \pm 2.6$ & --- & $1.3 \pm 0.3$ \\
+Scrambled PAIR (\texttt{RY}+MCM) & $16.1 \pm 2.8$ & --- & $1.8 \pm 0.3$ \\
+CovPhase Static (no scramble, no MCM) & $100.0 \pm 0.0$ & --- & $8.9 \pm 1.7$ \\
+CovPhase PAIR (no scramble, +MCM) & $100.0 \pm 0.0$ & --- & $10.3 \pm 1.6$ \\
+Exact GroupUnitary (\textsc{SWAP}, no MCM)$^\dagger$ & --- & $90.8 \pm 2.1$ & $100.0 \pm 0.0$ \\
+Exact GroupUnitary (\textsc{SWAP}, +MCM)$^\dagger$ & --- & $18.9 \pm 3.0$ & $37.2 \pm 2.2$ \\
+\bottomrule
+\multicolumn{4}{@{}l}{\footnotesize $^\dagger$Circular control (representation leakage); excluded from main learning claims.}
+\end{tabular}
+\end{table}
+
+\begin{table}[h]
+\centering
+\caption{Raw initial gradient variance $\mathrm{Var}[\partial_\theta \mathcal{L}]$ across $n \in \{1,2,3,4,5,6,8\}$ qubits (12 random seeds).}
+\label{tab:barren_raw}
+\small
+\begin{tabular}{@{}rrrr@{}}
+\toprule
+$n$ qubits & Shallow \textsc{QuantumHomoNet} & Deep HEA & Ratio (QHN/HEA) \\
+\midrule
+1 & $6.313 \times 10^{-2}$ & $8.499 \times 10^{-2}$ & $0.7\times$ \\
+2 & $1.420 \times 10^{-2}$ & $4.773 \times 10^{-2}$ & $0.3\times$ \\
+3 & $2.846 \times 10^{-2}$ & $1.218 \times 10^{-2}$ & $2.3\times$ \\
+4 & $2.493 \times 10^{-2}$ & $5.190 \times 10^{-4}$ & $48.0\times$ \\
+5 & $4.864 \times 10^{-3}$ & $1.081 \times 10^{-3}$ & $4.5\times$ \\
+6 & $7.795 \times 10^{-3}$ & $1.515 \times 10^{-4}$ & $51.4\times$ \\
+8 & $5.007 \times 10^{-3}$ & $3.476 \times 10^{-6}$ & $1{,}440.4\times$ \\
+\bottomrule
+\end{tabular}
+\end{table}
+
+\begin{table}[h]
+\centering
+\caption{Multi-seed hardware-native gate-ansatz PQC results (\texttt{RY}/\texttt{RZ}/\texttt{CNOT}, no \texttt{matrix\_exp}, 5 seeds, 1{,}500 epochs).}
+\label{tab:native_pqc}
+\small
+\begin{tabular}{@{}lrrrrrr@{}}
+\toprule
+Group & Qubits & Layers & Params & Test \% (mean$\pm$std) & Exact ($\ge 99\%$) & Init.\ Grad.\ Norm \\
+\midrule
+$\mathbb{Z}_{11}$ & 1 & 1 & 34 & $\mathbf{100.0 \pm 0.0}$ & \textbf{5/5} & 0.587 \\
+$D_6$ & 2 & 2 & 145 & $26.9 \pm 8.5$ & 0/5 & 0.956 \\
+$S_4$ & 2 & 3 & 433 & $56.7 \pm 33.1$ & 1/5 & 0.821 \\
+\bottomrule
+\end{tabular}
+\end{table}
+
+\end{document}
