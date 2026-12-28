@@ -137,4 +137,4 @@ If you find this paper or codebase useful in your research, please cite the pape
 
 ## License
 
-MIT License (add a `LICENSE` file before publishing if desired).
+MIT License.
