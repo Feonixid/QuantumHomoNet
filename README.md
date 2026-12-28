@@ -121,6 +121,19 @@ python scripts/run_mechanics.py
 python scripts/run_orbit_and_pqc.py
 python scripts/run_pennylane_pqc.py
 ```
+## Citation
+If you find this paper or codebase useful in your research, please cite the paper:
+
+```bibtex
+@article{shabani2026quantumhomonet,
+  title={QuantumHomoNet: Born-Rule Projective Representation Discovery and Long-Horizon Stability for Finite Group Composition},
+  author={Shabani, Laerti},
+  journal={Zenodo},
+  year={2026},
+  doi={10.5281/zenodo.25729502},
+  url={https://doi.org/10.5281/zenodo.25729502}
+}
+```
 
 ## License
 
