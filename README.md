@@ -121,7 +121,15 @@ python scripts/run_mechanics.py
 python scripts/run_orbit_and_pqc.py
 python scripts/run_pennylane_pqc.py
 ```
+
+## Zenodo
+
+Paper-DOI → [![DOI](https://img.shields.io/badge/DOI-10.5281%2Fzenodo.25729502-blue)](https://doi.org/10.5281/zenodo.25729502)
+
+Software-DOI → [![DOI](https://img.shields.io/badge/DOI-10.5281%2Fzenodo.25729141-blue)](https://doi.org/10.5281/zenodo.25729141)
+
 ## Citation
+
 If you find this paper or codebase useful in your research, please cite the paper:
 
 ```bibtex
